@@ -31,6 +31,9 @@ return [
         'orders/paid',
         'orders/create',
         'orders/cancelled',
+        // A customer's default address changed in Shopify → back to our DB
+        // (CustomerAddressService::fromShopifyCustomer; only a real change is applied).
+        'customers/update',
         'app/uninstalled',
         'products/create',
         'products/update',

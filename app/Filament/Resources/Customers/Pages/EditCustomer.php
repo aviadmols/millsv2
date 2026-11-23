@@ -5,13 +5,16 @@ namespace App\Filament\Resources\Customers\Pages;
 use App\Filament\Resources\Customers\CustomerResource;
 use App\Filament\Resources\Subscriptions\SubscriptionResource;
 use App\Models\Customer;
+use App\Modules\MillsSubscriptions\Services\CustomerAddressService;
 use App\Modules\MillsSubscriptions\Services\LegacyCustomerImporter;
 use App\Modules\MillsSubscriptions\Services\Shopify\ShopifyAdminClient;
+use App\Modules\MillsSubscriptions\Support\Timeline;
 use Filament\Actions\Action;
 use Filament\Actions\DeleteAction;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
 use Filament\Support\Icons\Heroicon;
+use Illuminate\Database\Eloquent\Model;
 use Throwable;
 
 class EditCustomer extends EditRecord
@@ -91,5 +94,33 @@ class EditCustomer extends EditRecord
                     $this->redirect(SubscriptionResource::getUrl('view', ['record' => $result['subscription_id']]));
                 }
             });
+    }
+
+    /**
+     * The address fields go through CustomerAddressService — logged under this admin's name
+     * with before → after, and pushed to the Shopify customer. The rest saves as before.
+     *
+     * @param  Customer  $record
+     */
+    protected function handleRecordUpdate(Model $record, array $data): Model
+    {
+        $address = array_intersect_key($data, array_flip(CustomerAddressService::FIELDS));
+        $record->update(array_diff_key($data, $address));
+
+        $result = app(CustomerAddressService::class)->update(
+            $record,
+            $address,
+            CustomerAddressService::SOURCE_ADMIN,
+            auth()->check() ? 'admin:'.auth()->id() : Timeline::ACTOR_SYSTEM,
+        );
+
+        if ($result['pushed'] === false) {
+            Notification::make()
+                ->title(__('customers.address_not_synced'))
+                ->warning()
+                ->send();
+        }
+
+        return $record;
     }
 }

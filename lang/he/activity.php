@@ -65,6 +65,10 @@ return [
     'sum_frequency' => 'תדירות: :from ← :to',
     'sum_charge_date' => 'תאריך חיוב: :from ← :to',
     'sum_address' => 'כתובת המשלוח שונתה',
+    'address_source_customer' => 'מהאזור האישי',
+    'address_source_admin' => 'על ידי מנהל',
+    'address_source_shopify' => 'משופיפיי',
+    'address_source_checkout' => 'מכתובת שהוזנה בקופה',
 
     'empty_heading' => 'עדיין לא קרה כלום',
     'empty_description' => 'כל חיוב, עדכון כרטיס, שאלון ושינוי במנוי ייכנסו לכאן בזמן אמת.',

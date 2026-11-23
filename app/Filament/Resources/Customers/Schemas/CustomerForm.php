@@ -24,8 +24,8 @@ class CustomerForm
                     ->tel(),
                 TextInput::make('first_name')->label(__('customers.first_name')),
                 TextInput::make('last_name')->label(__('customers.last_name')),
-                TextInput::make('address1'),
-                TextInput::make('address2'),
+                TextInput::make('address1')->label(__('customers.address1')),
+                TextInput::make('address2')->label(__('customers.address2')),
                 TextInput::make('city')->label(__('customers.city')),
                 TextInput::make('province')->label(__('customers.province')),
                 TextInput::make('country')->label(__('customers.country')),
@@ -33,7 +33,10 @@ class CustomerForm
                 TextInput::make('locale')->label(__('customers.locale'))
                     ->required()
                     ->default('he'),
-                DateTimePicker::make('address_pushed_at')->label(__('customers.address_pushed_at')),
+                // Written by the sync, never by hand: a typed date hid an address Shopify never got.
+                DateTimePicker::make('address_pushed_at')->label(__('customers.address_pushed_at'))
+                    ->disabled()
+                    ->dehydrated(false),
                 Textarea::make('meta')->label(__('customers.meta'))
                     ->columnSpanFull(),
                 TextInput::make('legacy_shopify_gid')->label(__('customers.legacy_id')),

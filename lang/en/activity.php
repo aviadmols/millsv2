@@ -65,6 +65,10 @@ return [
     'sum_frequency' => 'Frequency: :from → :to',
     'sum_charge_date' => 'Charge date: :from → :to',
     'sum_address' => 'The delivery address was changed',
+    'address_source_customer' => 'by the customer',
+    'address_source_admin' => 'by an admin',
+    'address_source_shopify' => 'from Shopify',
+    'address_source_checkout' => 'from a checkout address',
 
     'empty_heading' => 'Nothing has happened yet',
     'empty_description' => 'Every charge, card update, quiz and subscription change lands here as it happens.',

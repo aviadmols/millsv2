@@ -22,13 +22,16 @@ class WebhookRegistrar
 
     public function __construct(private readonly ShopifyAdminClient $client) {}
 
-    public function registerAll(): void
+    /** @return array<string, string> topic => "ok" or the error Shopify gave */
+    public function registerAll(): array
     {
         if (! $this->client->isConnected()) {
             Log::warning('shopify.webhooks.not_connected');
 
-            return;
+            return [];
         }
+
+        $results = [];
 
         $address = (string) config('shopify.webhook_address');
 
@@ -38,11 +41,20 @@ class WebhookRegistrar
                 'sub' => ['callbackUrl' => $address, 'format' => 'JSON'],
             ]);
 
-            $errors = $result['data']['webhookSubscriptionCreate']['userErrors'] ?? [];
+            // userErrors for a bad subscription; top-level errors for a topic the app may not
+            // use at all (customer topics need protected-customer-data access).
+            $errors = array_merge(
+                (array) ($result['data']['webhookSubscriptionCreate']['userErrors'] ?? []),
+                (array) ($result['errors'] ?? []),
+            );
             if ($errors !== []) {
                 Log::warning('shopify.webhooks.register_error', ['topic' => $topic, 'errors' => $errors]);
             }
+
+            $results[(string) $topic] = $errors === [] ? 'ok' : json_encode($errors, JSON_UNESCAPED_UNICODE);
         }
+
+        return $results;
     }
 
     /** orders/paid -> ORDERS_PAID */

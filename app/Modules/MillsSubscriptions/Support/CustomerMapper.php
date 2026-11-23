@@ -3,6 +3,7 @@
 namespace App\Modules\MillsSubscriptions\Support;
 
 use App\Models\Customer;
+use App\Modules\MillsSubscriptions\Services\CustomerAddressService;
 
 /**
  * THE mapping from a Shopify customer payload to our columns.
@@ -80,9 +81,26 @@ class CustomerMapper
         }
 
         if ($existing !== null) {
+            /*
+             * The ADDRESS of a customer we already hold is not overwritten here. It used to
+             * be — silently, on every import and legacy webhook — replacing an address the
+             * customer had just changed with whatever stale one Shopify held. It goes
+             * through CustomerAddressService instead, which applies it only when it really
+             * changed in Shopify, and logs it. A customer with no address yet is filled.
+             */
+            $addressFields = ['address1', 'address2', 'city', 'province', 'country', 'zip'];
+
+            if (trim((string) $existing->address1) !== '') {
+                $attributes = array_diff_key($attributes, array_flip($addressFields));
+            }
+
             // The id is the LINK — an email-matched customer without it would be
             // "found" again as a stranger on every future import.
             $existing->fill($attributes + ['shopify_customer_id' => $shopifyId])->save();
+
+            if (trim((string) $existing->address1) !== '' && is_array($payload['default_address'] ?? null)) {
+                app(CustomerAddressService::class)->fromShopifyCustomer(['id' => $shopifyId] + $payload);
+            }
 
             return $existing;
         }

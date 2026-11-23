@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Models\WebhookEvent;
+use App\Modules\MillsSubscriptions\Services\CustomerAddressService;
 use App\Modules\MillsSubscriptions\Services\PaidOrderIngestor;
 use App\Modules\MillsSubscriptions\Services\Shopify\ProductSyncService;
 use App\Modules\MillsSubscriptions\Services\Shopify\ShopInstaller;
@@ -25,7 +26,7 @@ class ProcessShopifyWebhookJob implements ShouldQueue
         $this->onQueue('sync');
     }
 
-    public function handle(ProductSyncService $products, ShopInstaller $installer, PaidOrderIngestor $orders): void
+    public function handle(ProductSyncService $products, ShopInstaller $installer, PaidOrderIngestor $orders, CustomerAddressService $addresses): void
     {
         $event = WebhookEvent::query()->find($this->webhookEventId);
         if ($event === null || $event->processed_at !== null) {
@@ -36,6 +37,7 @@ class ProcessShopifyWebhookJob implements ShouldQueue
             match (true) {
                 $event->topic === 'app/uninstalled' => $installer->markUninstalled(),
                 $event->topic === 'orders/paid' => $orders->ingest((array) ($event->payload ?? [])),
+                $event->topic === 'customers/update' => $addresses->fromShopifyCustomer((array) ($event->payload ?? [])),
                 str_starts_with((string) $event->topic, 'products/') => $this->handleProduct($event, $products),
                 default => Log::info('shopify.webhook.unhandled', ['topic' => $event->topic]),
             };

@@ -2,8 +2,7 @@
 
 namespace App\Http\Controllers\Storefront;
 
-use App\Models\SystemLog;
-use App\Modules\MillsSubscriptions\Services\Shopify\CustomerAddressPusher;
+use App\Modules\MillsSubscriptions\Services\CustomerAddressService;
 use App\Modules\MillsSubscriptions\Support\StorefrontPresenter;
 use App\Modules\MillsSubscriptions\Support\Timeline;
 use Illuminate\Http\JsonResponse;
@@ -12,13 +11,13 @@ use Illuminate\Http\Request;
 /**
  * PATCH /storefront/me/address — the customer's shipping address.
  *
- * The local DB is written FIRST (it is the source of truth), then the address is
- * pushed to the Shopify customer so shipping labels match. A failed push is
- * logged and surfaced as `shopify_synced:false`, but never fails the request.
+ * Through CustomerAddressService like every other address change: written to our DB (what
+ * the boxes ship to), logged with before → after, and pushed to the Shopify customer's
+ * default address. A failed push is surfaced as `shopify_synced:false`, never a failure.
  */
 class StorefrontAddressController extends AbstractStorefrontController
 {
-    public function update(Request $request, CustomerAddressPusher $pusher): JsonResponse
+    public function update(Request $request, CustomerAddressService $addresses): JsonResponse
     {
         $customer = $this->requireCustomer($request);
 
@@ -38,6 +37,14 @@ class StorefrontAddressController extends AbstractStorefrontController
             return $this->fail('no_fields', 'לא נשלחו שדות לעדכון.', 422);
         }
 
+        // A street and a city are what a courier needs; an address without them is not a
+        // change worth shipping to.
+        foreach (['address1', 'city'] as $required) {
+            if (array_key_exists($required, $data) && trim((string) $data[$required]) === '') {
+                return $this->fail('address_incomplete', 'יש למלא רחוב ומספר ועיר.', 422);
+            }
+        }
+
         $map = [
             'firstName' => 'first_name',
             'lastName' => 'last_name',
@@ -50,22 +57,17 @@ class StorefrontAddressController extends AbstractStorefrontController
             'phone' => 'phone',
         ];
 
+        $fields = [];
         foreach ($data as $key => $value) {
-            $customer->{$map[$key]} = $value;
+            $fields[$map[$key]] = $value;
         }
-        $customer->save();
 
-        SystemLog::info('storefront', 'address updated by customer', [
-            'fields' => array_keys($data),
-        ], ['customer_id' => $customer->id]);
-
-        Timeline::record(Timeline::KIND_ADDRESS_UPDATED, ['fields' => array_keys($data)], null, $customer->id, Timeline::ACTOR_CUSTOMER);
-
-        $synced = $pusher->push($customer);
+        $result = $addresses->update($customer, $fields, CustomerAddressService::SOURCE_CUSTOMER, Timeline::ACTOR_CUSTOMER);
 
         return $this->ok([
             'address' => StorefrontPresenter::address($customer->fresh()),
-            'shopify_synced' => $synced,
+            // Nothing changed is nothing to sync — reported as synced, not as a failure.
+            'shopify_synced' => $result['pushed'] ?? true,
         ]);
     }
 }

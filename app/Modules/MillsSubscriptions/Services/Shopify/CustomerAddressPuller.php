@@ -4,6 +4,8 @@ namespace App\Modules\MillsSubscriptions\Services\Shopify;
 
 use App\Models\Customer;
 use App\Models\SystemLog;
+use App\Modules\MillsSubscriptions\Services\CustomerAddressService;
+use App\Modules\MillsSubscriptions\Support\Timeline;
 use Throwable;
 
 /**
@@ -39,7 +41,29 @@ class CustomerAddressPuller
      */
     public function fromOrder(Customer $customer, array $order): bool
     {
+        /*
+         * A customer we already hold an address for, who typed a DIFFERENT shipping address
+         * at checkout, has told us where boxes go now. It used to be ignored (fill-only), and
+         * every recurring box after went to the old address. The latest word wins — through
+         * CustomerAddressService, so it is logged and Shopify's default follows.
+         */
         if (self::hasAddress($customer)) {
+            $shipping = data_get($order, 'shipping_address');
+
+            if (is_array($shipping)
+                && trim((string) ($shipping['address1'] ?? '')) !== ''
+                && trim((string) ($shipping['city'] ?? '')) !== ''
+                && CustomerAddressService::differsFrom($customer, $shipping)) {
+                $fields = [];
+                foreach (self::FIELDS as $field) {
+                    $fields[$field] = $shipping[$field] ?? null;
+                }
+
+                $result = app(CustomerAddressService::class)->update($customer, $fields, CustomerAddressService::SOURCE_CHECKOUT, Timeline::ACTOR_SYSTEM);
+
+                return $result['changed'] !== [];
+            }
+
             return false;
         }
 

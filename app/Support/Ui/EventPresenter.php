@@ -55,7 +55,7 @@ final class EventPresenter
         'source', 'dogs', 'shopify_order_id', 'order', 'payment_state', 'fields',
         'note', 'actor', 'mode',
         'frequency_from', 'frequency_to', 'charge_date_from', 'charge_date_to',
-        'full',
+        'full', 'changes',
     ];
 
     /** payme / needs_card_update / no_charge in the words the admin screens already use. */
@@ -161,7 +161,7 @@ final class EventPresenter
                 'order' => (string) ($d['shopify_order_id'] ?? $d['order'] ?? '—'),
             ]),
             Timeline::KIND_STATUS_CHANGED => self::statusSummary($d),
-            Timeline::KIND_ADDRESS_UPDATED => __('activity.sum_address'),
+            Timeline::KIND_ADDRESS_UPDATED => self::addressSummary($d),
             Timeline::KIND_PLAN_UPDATED => self::planSummary($d),
             Timeline::KIND_PAYMENT_STATE_CHANGED => __('activity.sum_payment_state_changed', [
                 'from' => self::paymentStateLabel($d['from'] ?? null),
@@ -173,6 +173,35 @@ final class EventPresenter
             Timeline::KIND_NOTE => self::noteSummary($d),
             default => self::readableDetails($d),
         };
+    }
+
+    /**
+     * "Address changed (by the customer): street הרצל 5 → ביאליק 3 · city תל אביב → רמת גן".
+     * Rows written before the before/after was recorded keep the plain sentence.
+     *
+     * @param  array<string, mixed>  $d
+     */
+    private static function addressSummary(array $d): string
+    {
+        $text = __('activity.sum_address');
+        $source = (string) ($d['source'] ?? '');
+
+        if ($source !== '' && __('activity.address_source_'.$source) !== 'activity.address_source_'.$source) {
+            $text .= ' ('.__('activity.address_source_'.$source).')';
+        }
+
+        $parts = [];
+        foreach ((array) ($d['changes'] ?? []) as $field => $pair) {
+            if (! is_array($pair) || count($pair) !== 2) {
+                continue;
+            }
+
+            $label = __('customers.'.$field);
+            $label = $label === 'customers.'.$field ? (string) $field : $label;
+            $parts[] = $label.': '.(($pair[0] ?? '') !== '' ? $pair[0] : '—').' → '.(($pair[1] ?? '') !== '' ? $pair[1] : '—');
+        }
+
+        return $parts === [] ? $text : $text.': '.implode(' · ', $parts);
     }
 
     /**

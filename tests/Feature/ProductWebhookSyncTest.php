@@ -161,6 +161,7 @@ class ProductWebhookSyncTest extends TestCase
                 app(ProductSyncService::class),
                 app(ShopInstaller::class),
                 app(PaidOrderIngestor::class),
+                app(\App\Modules\MillsSubscriptions\Services\CustomerAddressService::class),
             );
 
         $this->assertDatabaseHas('products', ['shopify_product_id' => '555']);

@@ -64,16 +64,34 @@ class CustomerAddressPullerTest extends TestCase
         $this->assertSame('אמיר', $customer->first_name); // never overwritten
     }
 
-    public function test_an_address_the_customer_already_has_is_never_overwritten(): void
+    public function test_shopify_s_default_address_never_overwrites_one_the_customer_already_has(): void
     {
         Http::fake();
         $customer = $this->customer(['address1' => 'הרצל 1', 'city' => 'חיפה']);
 
-        $this->assertFalse(app(CustomerAddressPuller::class)->fromOrder($customer, ['shipping_address' => self::SHOPIFY_ADDRESS]));
         $this->assertFalse(app(CustomerAddressPuller::class)->fromShopify($customer));
 
         $this->assertSame('הרצל 1', $customer->fresh()->address1);
         Http::assertNothingSent();
+    }
+
+    public function test_a_new_address_typed_at_checkout_replaces_the_old_one_and_is_logged(): void
+    {
+        // Aviad, 2026-11-23: the latest word wins, wherever it was said.
+        $customer = $this->customer(['address1' => 'הרצל 1', 'city' => 'חיפה']);
+
+        $this->assertTrue(app(CustomerAddressPuller::class)->fromOrder($customer, ['shipping_address' => self::SHOPIFY_ADDRESS]));
+
+        $this->assertSame('גליקסון 9', $customer->fresh()->address1);
+        $this->assertDatabaseHas('activity_events', ['customer_id' => $customer->id, 'kind' => 'address_updated']);
+    }
+
+    public function test_the_same_checkout_address_written_differently_changes_nothing(): void
+    {
+        $customer = $this->customer(['address1' => 'גליקסון, 9', 'city' => 'תל אביב', 'address2' => self::SHOPIFY_ADDRESS['address2'] ?? null, 'zip' => self::SHOPIFY_ADDRESS['zip'] ?? null]);
+
+        $this->assertFalse(app(CustomerAddressPuller::class)->fromOrder($customer, ['shipping_address' => self::SHOPIFY_ADDRESS]));
+        $this->assertSame('גליקסון, 9', $customer->fresh()->address1);
     }
 
     public function test_the_personal_area_fills_a_missing_address_from_shopify_and_shows_the_account_details(): void

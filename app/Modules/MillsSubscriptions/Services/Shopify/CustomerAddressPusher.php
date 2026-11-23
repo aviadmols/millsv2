@@ -51,13 +51,22 @@ class CustomerAddressPusher
             'firstName' => $customer->first_name,
             'lastName' => $customer->last_name,
             'address1' => $customer->address1,
-            'address2' => $customer->address2,
             'city' => $customer->city,
-            'province' => $customer->province,
             'country' => $customer->country,
-            'zip' => $customer->zip,
-            'phone' => $customer->phone,
         ], fn ($v) => $v !== null && $v !== '');
+
+        // Fields a customer may CLEAR (no apartment, no zip) are sent even when empty: left
+        // out, Shopify kept the old apartment number on a new street.
+        foreach (['address2' => $customer->address2, 'zip' => $customer->zip, 'province' => $customer->province] as $key => $value) {
+            $address[$key] = (string) ($value ?? '');
+        }
+
+        // Shopify validates the address phone; a local 05x number can be refused and take
+        // the whole address down with it. Sent in +972 form, or not at all.
+        $phone = self::internationalPhone($customer->phone);
+        if ($phone !== null) {
+            $address['phone'] = $phone;
+        }
 
         try {
             $existing = $this->client->graphql(self::DEFAULT_ADDRESS_QUERY, ['id' => $customerGid]);
@@ -92,5 +101,27 @@ class CustomerAddressPusher
 
             return false;
         }
+    }
+
+    /** "050-123 4567" → "+972501234567"; already-international numbers pass; junk → null. */
+    public static function internationalPhone(?string $phone): ?string
+    {
+        $digits = preg_replace('/\D+/', '', (string) $phone);
+
+        if ($digits === '' || $digits === null) {
+            return null;
+        }
+
+        if (str_starts_with((string) $phone, '+') || str_starts_with($digits, '972')) {
+            $digits = ltrim($digits, '0');
+
+            return strlen($digits) >= 11 && strlen($digits) <= 13 ? '+'.$digits : null;
+        }
+
+        if (str_starts_with($digits, '0') && (strlen($digits) === 9 || strlen($digits) === 10)) {
+            return '+972'.substr($digits, 1);
+        }
+
+        return null;
     }
 }
