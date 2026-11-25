@@ -2,9 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Models\ActivityEvent;
 use App\Models\Customer;
 use App\Models\ShopifyConnection;
+use App\Modules\MillsSubscriptions\Services\CustomerAddressService;
 use App\Modules\MillsSubscriptions\Services\Shopify\CustomerAddressPuller;
+use App\Modules\MillsSubscriptions\Services\Shopify\CustomerAddressPusher;
+use Mockery;
 use App\Support\StorefrontToken;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
@@ -40,6 +44,10 @@ class CustomerAddressPullerTest extends TestCase
             'access_token' => 'shpat_test',
             'installed_at' => now(),
         ]);
+
+        $pusher = Mockery::mock(CustomerAddressPusher::class);
+        $pusher->shouldReceive('push')->andReturnTrue();
+        $this->app->instance(CustomerAddressPusher::class, $pusher);
     }
 
     private function customer(array $overrides = []): Customer
@@ -80,10 +88,57 @@ class CustomerAddressPullerTest extends TestCase
         // Aviad, 2026-11-23: the latest word wins, wherever it was said.
         $customer = $this->customer(['address1' => 'הרצל 1', 'city' => 'חיפה']);
 
-        $this->assertTrue(app(CustomerAddressPuller::class)->fromOrder($customer, ['shipping_address' => self::SHOPIFY_ADDRESS]));
+        $this->assertTrue(app(CustomerAddressPuller::class)->fromOrder($customer, $this->order()));
 
         $this->assertSame('גליקסון 9', $customer->fresh()->address1);
         $this->assertDatabaseHas('activity_events', ['customer_id' => $customer->id, 'kind' => 'address_updated']);
+    }
+
+    /** An order as the webhook / sweep hands it: shipping address plus when it was placed. */
+    private function order(string $placedAt = '-1 hour'): array
+    {
+        return ['processed_at' => now()->modify($placedAt)->toIso8601String(), 'shipping_address' => self::SHOPIFY_ADDRESS];
+    }
+
+    public function test_the_sweep_reading_the_same_order_again_changes_the_address_once(): void
+    {
+        $customer = $this->customer(['address1' => 'הרצל 1', 'city' => 'חיפה']);
+        $order = $this->order();
+
+        $this->assertTrue(app(CustomerAddressPuller::class)->fromOrder($customer, $order));
+        $this->assertFalse(app(CustomerAddressPuller::class)->fromOrder($customer->fresh(), $order));
+
+        $this->assertSame(1, ActivityEvent::query()->where('customer_id', $customer->id)->where('kind', 'address_updated')->count());
+    }
+
+    public function test_a_change_made_after_the_checkout_is_not_reverted_by_re_reading_that_order(): void
+    {
+        // The sweep re-reads a week of paid orders every 15 minutes. A customer who moved
+        // their address in the personal area the day after checkout must keep the new one.
+        $customer = $this->customer(['address1' => 'הרצל 1', 'city' => 'חיפה']);
+        $order = $this->order('-2 days');
+        app(CustomerAddressPuller::class)->fromOrder($customer, $order);
+
+        app(CustomerAddressService::class)->update($customer->fresh(), ['address1' => 'ביאליק 3', 'city' => 'רמת גן'], 'customer', 'customer');
+
+        $this->assertFalse(app(CustomerAddressPuller::class)->fromOrder($customer->fresh(), $order));
+        $this->assertSame('ביאליק 3', $customer->fresh()->address1);
+    }
+
+    public function test_a_change_pushed_before_the_change_log_existed_also_wins_over_an_older_order(): void
+    {
+        $customer = $this->customer(['address1' => 'ביאליק 3', 'city' => 'רמת גן', 'address_pushed_at' => now()->subDay()]);
+
+        $this->assertFalse(app(CustomerAddressPuller::class)->fromOrder($customer, $this->order('-3 days')));
+        $this->assertSame('ביאליק 3', $customer->fresh()->address1);
+    }
+
+    public function test_an_order_with_no_time_never_overwrites_an_address(): void
+    {
+        $customer = $this->customer(['address1' => 'הרצל 1', 'city' => 'חיפה']);
+
+        $this->assertFalse(app(CustomerAddressPuller::class)->fromOrder($customer, ['shipping_address' => self::SHOPIFY_ADDRESS]));
+        $this->assertSame('הרצל 1', $customer->fresh()->address1);
     }
 
     public function test_the_same_checkout_address_written_differently_changes_nothing(): void

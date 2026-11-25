@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\ActivityEvent;
 use App\Models\Customer;
 use App\Models\Product;
 use App\Models\ShopifyConnection;
@@ -9,6 +10,7 @@ use App\Models\Subscription;
 use App\Models\SystemLog;
 use App\Modules\MillsSubscriptions\Enums\PaymentState;
 use App\Modules\MillsSubscriptions\Enums\SubscriptionStatus;
+use App\Modules\MillsSubscriptions\Services\CheckoutCardCapture;
 use App\Modules\MillsSubscriptions\Services\PaidOrderIngestor;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
@@ -211,6 +213,36 @@ class CheckoutCardCaptureTest extends TestCase
 
         // And PayMe was never asked about a payment that was never theirs.
         Http::assertNotSent(fn ($request) => str_contains($request->url(), 'payme.test'));
+    }
+
+    public function test_a_paypal_order_is_noted_once_and_the_sweep_stops_asking(): void
+    {
+        /*
+         * The sweep re-reads a week of paid orders every 15 minutes. For a PayPal checkout
+         * the answer never changes, yet every pass asked Shopify again and wrote the same
+         * warning: ~1,500 identical lines a week, a tenth of the whole system log.
+         */
+        Http::fake([
+            '*/graphql.json' => Http::response(['data' => ['order' => ['transactions' => [
+                ['status' => 'SUCCESS', 'kind' => 'SALE', 'paymentId' => 'pp-123', 'gateway' => 'paypal'],
+            ]]]]),
+        ]);
+
+        $subscription = app(PaidOrderIngestor::class)->ingest($this->paidOrder());
+        $sent = count(Http::recorded());
+
+        app(PaidOrderIngestor::class)->ingest($this->paidOrder());
+        app(PaidOrderIngestor::class)->ingest($this->paidOrder());
+
+        $this->assertSame($sent, count(Http::recorded()), 'later passes do not ask Shopify again');
+        $this->assertSame(1, SystemLog::query()->where('message', 'could not capture the card from the checkout payment')->count());
+
+        // Said once, on the subscription itself, in words an admin can act on.
+        $notes = ActivityEvent::query()->where('subscription_id', $subscription->id)
+            ->where('details->action', CheckoutCardCapture::TOKENLESS_ACTION)->get();
+        $this->assertCount(1, $notes);
+        $this->assertStringContainsString('paypal', $notes->first()->details['note']);
+        $this->assertSame(PaymentState::NEEDS_CARD_UPDATE, $subscription->fresh()->payment_state);
     }
 
     public function test_a_card_the_customer_chose_later_is_never_overwritten_by_an_old_order(): void

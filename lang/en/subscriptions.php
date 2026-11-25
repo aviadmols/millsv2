@@ -241,5 +241,6 @@ return [
     'refresh_upcoming_submit' => 'Refresh all',
     'refresh_upcoming_started' => 'Rebuilding :count upcoming orders. The figures update within a few minutes — the system log records every amount that changes.',
     'refresh_upcoming_none' => 'There are no upcoming orders to rebuild.',
+    'checkout_card_tokenless_note' => 'The order was paid with :gateway, which leaves no card for the next charges. The subscription waits until the customer enters a credit card in the personal area.',
     'resume_moved_charge_reason' => 'Switched back on after its charge date had passed — the charge was moved forward so it is not billed on the spot, leaving time to edit the order.',
 ];

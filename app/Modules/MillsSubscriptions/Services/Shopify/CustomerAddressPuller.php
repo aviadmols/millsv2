@@ -2,10 +2,12 @@
 
 namespace App\Modules\MillsSubscriptions\Services\Shopify;
 
+use App\Models\ActivityEvent;
 use App\Models\Customer;
 use App\Models\SystemLog;
 use App\Modules\MillsSubscriptions\Services\CustomerAddressService;
 use App\Modules\MillsSubscriptions\Support\Timeline;
+use Illuminate\Support\Carbon;
 use Throwable;
 
 /**
@@ -51,6 +53,7 @@ class CustomerAddressPuller
             $shipping = data_get($order, 'shipping_address');
 
             if (is_array($shipping)
+                && $this->isNewerThanLastAddressChange($customer, $order)
                 && trim((string) ($shipping['address1'] ?? '')) !== ''
                 && trim((string) ($shipping['city'] ?? '')) !== ''
                 && CustomerAddressService::differsFrom($customer, $shipping)) {
@@ -76,6 +79,49 @@ class CustomerAddressPuller
         }
 
         return false;
+    }
+
+    /**
+     * Only an order placed AFTER the address last changed may speak for where boxes go now.
+     *
+     * The same order is read again and again: the ingest sweep re-reads a week of paid orders
+     * every 15 minutes, and Shopify redelivers webhooks. Without this, a customer who moved
+     * their address in the personal area the day after checkout would have it reverted to the
+     * checkout address on the next pass. The first read of a fresh order passes (no change
+     * since it was placed) and records a change, so every later read of it stops here.
+     *
+     * An order with no readable time is never trusted to overwrite.
+     *
+     * @param  array<string, mixed>  $order
+     */
+    private function isNewerThanLastAddressChange(Customer $customer, array $order): bool
+    {
+        $placed = (string) ($order['processed_at'] ?? $order['created_at'] ?? '');
+        if ($placed === '') {
+            return false;
+        }
+
+        try {
+            $placedAt = Carbon::parse($placed);
+        } catch (Throwable) {
+            return false;
+        }
+
+        $lastChange = ActivityEvent::query()
+            ->where('customer_id', $customer->id)
+            ->where('kind', Timeline::KIND_ADDRESS_UPDATED)
+            ->max('created_at');
+
+        // Personal-area changes made before the change log existed still stamped this.
+        $candidates = array_filter([$lastChange ? Carbon::parse($lastChange) : null, $customer->address_pushed_at]);
+
+        foreach ($candidates as $changedAt) {
+            if (Carbon::parse($changedAt)->greaterThanOrEqualTo($placedAt)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

@@ -2,6 +2,7 @@
 
 namespace App\Modules\MillsSubscriptions\Services;
 
+use App\Models\ActivityEvent;
 use App\Models\Subscription;
 use App\Models\SystemLog;
 use App\Modules\MillsSubscriptions\Enums\PaymentState;
@@ -55,6 +56,9 @@ class CheckoutCardCapture
      */
     private const TOKENLESS_GATEWAYS = ['paypal', 'amazon_payments', 'gift_card'];
 
+    /** The timeline note's action — also the marker that stops the sweep asking again. */
+    public const TOKENLESS_ACTION = 'checkout_card_tokenless';
+
     public function __construct(
         private readonly ShopifyAdminClient $shopify,
         private readonly PaymeClient $payme,
@@ -87,6 +91,13 @@ class CheckoutCardCapture
             return false;
         }
 
+        // Already found to be a PayPal (tokenless) checkout: nothing will ever change that
+        // answer, so do not ask Shopify again. The sweep passes every 15 minutes for a week,
+        // and asking each time wrote ~100 identical warnings a day per subscription.
+        if ($this->knownTokenless($subscription)) {
+            return false;
+        }
+
         try {
             // Every give-up names its step in system_logs. A silent false here meant a
             // walled subscription with NOTHING on the admin's screen to say why — the
@@ -96,6 +107,13 @@ class CheckoutCardCapture
             // Say it once, plainly, and stop asking PayMe about a payment that was never
             // theirs: this is an ordinary outcome, not a fault to be investigated.
             if ($this->isTokenless($gateway)) {
+                // Once, on the subscription's own timeline, where the admin looks first.
+                Timeline::record(Timeline::KIND_NOTE, [
+                    'action' => self::TOKENLESS_ACTION,
+                    'gateway' => $gateway,
+                    'note' => __('subscriptions.checkout_card_tokenless_note', ['gateway' => $gateway]),
+                ], $subscription->id, $customer->id, Timeline::ACTOR_SYSTEM);
+
                 return $this->giveUp(
                     $subscription,
                     $orderId,
@@ -209,6 +227,16 @@ class CheckoutCardCapture
         }
 
         return ['payment_id' => '', 'gateway' => ''];
+    }
+
+    /** True when an earlier pass already recorded this checkout as tokenless. */
+    private function knownTokenless(Subscription $subscription): bool
+    {
+        return ActivityEvent::query()
+            ->where('subscription_id', $subscription->id)
+            ->where('kind', Timeline::KIND_NOTE)
+            ->where('details->action', self::TOKENLESS_ACTION)
+            ->exists();
     }
 
     /** True when this gateway can never yield a reusable token, whatever we ask it. */
