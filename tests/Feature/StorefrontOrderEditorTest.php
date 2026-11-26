@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Domain\Billing\Contracts\PaymentGateway;
 use App\Domain\Billing\GatewayResult;
+use App\Models\AppSetting;
 use App\Models\Customer;
 use App\Models\Dog;
 use App\Models\PaymentMethod;
@@ -14,6 +15,8 @@ use App\Modules\MillsSubscriptions\Enums\PaymentState;
 use App\Modules\MillsSubscriptions\Enums\SubscriptionStatus;
 use App\Modules\MillsSubscriptions\Services\ChargeOrchestrator;
 use App\Modules\MillsSubscriptions\Services\Shopify\DraftOrderService;
+use App\Modules\MillsSubscriptions\Support\ChargePreview;
+use App\Modules\MillsSubscriptions\Support\ShippingPolicy;
 use App\Support\StorefrontToken;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -185,6 +188,26 @@ class StorefrontOrderEditorTest extends TestCase
         $this->assertSame(2, $sub['recurring_addons'][0]['quantity']);
         $this->assertSame(5900, $sub['recurring_addons'][0]['price']);
         $this->assertFalse($response->json('data.dogs.0.double_food'));
+    }
+
+    public function test_me_quotes_the_next_charge_with_the_discount_and_delivery(): void
+    {
+        /*
+         * The personal area added up list prices on its own: ₪198.00 on screen for a charge
+         * of ₪207.20 (−10% subscriber discount, +₪29 delivery). It now gets the figure the
+         * admin sees and the biller checks against.
+         */
+        AppSetting::put(ShippingPolicy::SETTING_FEE, '29');
+        AppSetting::put(ShippingPolicy::SETTING_THRESHOLD, '200');
+
+        $charge = $this->getJson('/storefront/me', $this->headers())->assertOk()->json('data.subscriptions.0.upcoming_charge');
+
+        $this->assertSame(17100, $charge['subtotal']);
+        $this->assertSame(1710, $charge['discount_amount']);     // the seeded 10% rule
+        $this->assertSame(2900, $charge['shipping_fee']);        // ₪153.90 is under the ₪200 threshold
+        $this->assertSame(18290, $charge['total']);              // 171 − 17.10 + 29
+        $this->assertTrue($charge['complete']);
+        $this->assertSame(ChargePreview::for($this->subscription->fresh())['total'] * 100, (float) $charge['total']);
     }
 
     public function test_the_customer_sets_and_clears_a_standing_order_note(): void

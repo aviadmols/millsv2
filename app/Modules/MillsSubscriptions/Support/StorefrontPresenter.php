@@ -9,7 +9,9 @@ use App\Models\Subscription;
 use App\Modules\MillsSubscriptions\Enums\PaymentState;
 use App\Modules\MillsSubscriptions\Enums\SubscriptionStatus;
 use App\Modules\MillsSubscriptions\Services\Shopify\DraftOrderService;
+use App\Models\SystemLog;
 use App\Support\ShopifyId;
+use Throwable;
 
 /**
  * Maps the v2 DB read-model onto the FROZEN theme payload shapes (SYSTEM-MAP §3.3).
@@ -114,6 +116,48 @@ final class StorefrontPresenter
             'recurring_addons' => self::recurringAddons($subscription),
             // The standing note on every order — the customer's or an admin's.
             'order_note' => $subscription->order_note,
+            // What the next charge really is — discount and delivery included.
+            'upcoming_charge' => self::upcomingCharge($subscription),
+        ];
+    }
+
+    /**
+     * The next charge as the customer will pay it, from the same ChargePreview the admin
+     * screen shows and the biller checks against.
+     *
+     * The personal area used to add up list prices on its own, so a customer with the 10%
+     * subscriber discount and a ₪29 delivery saw ₪198.00 where they would be charged
+     * ₪207.20 — neither the discount nor the delivery ever reached the page.
+     *
+     * AGOROT, like every other price in this payload. Null when it cannot be worked out:
+     * the page then falls back to its own sum rather than failing to load.
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function upcomingCharge(Subscription $subscription): ?array
+    {
+        try {
+            $preview = ChargePreview::for($subscription);
+        } catch (Throwable $e) {
+            SystemLog::warning('storefront', 'could not work out the upcoming charge for the personal area', [
+                'message' => $e->getMessage(),
+            ], ['subscription_id' => $subscription->id, 'customer_id' => $subscription->customer_id]);
+
+            return null;
+        }
+
+        $agorot = fn (float $shekels): int => (int) round($shekels * 100);
+
+        return [
+            'subtotal' => $agorot($preview['subtotal']),
+            'discount_name' => $preview['discount_name'],
+            'discount_percent' => $preview['discount_percent'],
+            'discount_amount' => $agorot($preview['discount_amount']),
+            'shipping_title' => $preview['shipping_title'],
+            'shipping_fee' => $agorot($preview['shipping_fee']),
+            'total' => $agorot($preview['total']),
+            // A line we cannot price makes the total incomplete — say so instead of under-quoting.
+            'complete' => $preview['unpriced'] === [],
         ];
     }
 
