@@ -213,9 +213,10 @@ class SubscriptionScreenTest extends TestCase
         $resumed = $subscription->fresh();
         $this->assertSame(SubscriptionStatus::ACTIVE, $resumed->status);
         $this->assertTrue(
-            $resumed->next_charge_at->isToday(),
-            'a date left in the past would be charged instantly on resume — it must be pulled to today',
+            $resumed->next_charge_at->isTomorrow(),
+            'a date left in the past would be charged instantly on resume — today was still minutes away; it moves to tomorrow',
         );
+        $this->assertFalse($this->isDue($resumed), 'nothing to charge right after resuming');
     }
 
     // --- postpone -------------------------------------------------------------

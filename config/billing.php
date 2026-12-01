@@ -17,6 +17,10 @@ return [
     // (minutes). 0 = strictly due. A small window smooths clock skew.
     'dispatch_window_minutes' => (int) env('BILLING_DISPATCH_WINDOW_MINUTES', 0),
 
+    // A subscription switched back on (from pending, paused or cancelled) whose charge date
+    // has passed is charged this many days later, never on the spot — time to edit the order.
+    'resume_grace_days' => (int) env('BILLING_RESUME_GRACE_DAYS', 1),
+
     // The ONLY off switch for billing (CLAUDE.md law #10). No cache toggle.
     'kill_switch' => filter_var(env('BILLING_KILL_SWITCH', false), FILTER_VALIDATE_BOOL),
 ];

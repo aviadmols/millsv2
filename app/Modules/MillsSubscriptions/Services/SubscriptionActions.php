@@ -72,8 +72,9 @@ class SubscriptionActions
      *
      * A subscription that has been paused past its own charge date would otherwise be
      * billed the instant it resumes — the dispatcher charges anything due "now or
-     * earlier", with catch-up. So a next_charge_at left in the past is moved to today:
-     * resuming must not be a surprise charge.
+     * earlier". SubscriptionObserver::updating moves such a date to tomorrow on every
+     * path back to active (this one included). Moving it to TODAY, as this used to,
+     * was still a charge within minutes.
      */
     public function resume(Subscription $subscription): void
     {
@@ -82,10 +83,6 @@ class SubscriptionActions
         }
 
         $subscription->transitionTo(SubscriptionStatus::ACTIVE, [], $this->actor());
-
-        if ($subscription->next_charge_at !== null && $subscription->next_charge_at->isPast()) {
-            $subscription->forceFill(['next_charge_at' => now()->startOfDay()])->save();
-        }
 
         SystemLog::info('admin', 'subscription resumed', [
             'next_charge_at' => $subscription->next_charge_at?->toDateString(),

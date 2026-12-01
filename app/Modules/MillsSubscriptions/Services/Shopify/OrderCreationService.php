@@ -64,7 +64,11 @@ class OrderCreationService
                 'currency' => $ledger->currency ?: 'ILS',
                 'send_receipt' => false,
                 'send_fulfillment_receipt' => false,
-                'inventory_behaviour' => 'decrement_obeying_policy',
+                // The customer has ALREADY paid by the time this runs. "obeying policy" let
+                // Shopify refuse the order for a product it counted as out of stock — money
+                // taken, no order (2026-12-01). Stock is still decremented; it is just not
+                // allowed to veto an order that has been paid for.
+                'inventory_behaviour' => 'decrement_ignoring_policy',
                 'transactions' => [[
                     'kind' => 'sale',
                     'status' => 'success',

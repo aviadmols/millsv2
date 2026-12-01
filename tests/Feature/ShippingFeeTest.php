@@ -182,6 +182,9 @@ class ShippingFeeTest extends TestCase
 
         // 150 + 29 = 179 = paid → no discount line, nothing outstanding.
         $this->assertArrayNotHasKey('discount_codes', $sent);
+
+        // Already paid: stock may not veto the order (money taken, no order — 2026-12-01).
+        $this->assertSame('decrement_ignoring_policy', $sent['inventory_behaviour']);
     }
 
     public function test_the_stale_amount_warning_accounts_for_delivery(): void

@@ -167,4 +167,62 @@ class StorefrontPlanChangeTest extends TestCase
 
         $this->assertSame(SubscriptionStatus::ACTIVE, $subscription->fresh()->status);
     }
+
+    // --- switching back on never charges on the spot (2026-12-01) -------------------
+
+    public function test_a_customer_resuming_after_the_charge_date_passed_is_charged_tomorrow_not_now(): void
+    {
+        // Paused, and its date slid into the past while it was off.
+        $subscription = $this->subscription(['status' => SubscriptionStatus::PENDING->value, 'next_charge_at' => now()->subDays(20)->startOfDay(), 'attempt_count' => 2]);
+
+        $this->patchJson('/storefront/me/subscription/'.$subscription->id, ['subscription_status' => 'active'], $this->auth($subscription))
+            ->assertSuccessful()
+            ->assertJsonPath('data.subscription.charge_cycle', now()->addDay()->toDateString());
+
+        $fresh = $subscription->fresh();
+        $this->assertSame(SubscriptionStatus::ACTIVE, $fresh->status);
+        $this->assertTrue($fresh->next_charge_at->isTomorrow());
+        $this->assertSame(0, (int) $fresh->attempt_count);
+
+        // Not in the dispatcher's queue right now.
+        $this->assertFalse(Subscription::query()->whereKey($subscription->id)->where('next_charge_at', '<=', now())->exists());
+
+        // And the move is on the timeline, with the reason, in words.
+        $event = ActivityEvent::query()->where('kind', Timeline::KIND_PLAN_UPDATED)->latest('id')->firstOrFail();
+        $this->assertSame(now()->addDay()->toDateString(), $event->details['charge_date_to']);
+        $this->assertSame(__('subscriptions.resume_moved_charge_reason'), $event->details['reason']);
+    }
+
+    public function test_resuming_with_a_date_still_ahead_leaves_it_alone(): void
+    {
+        $date = now()->addDays(9)->startOfDay();
+        $subscription = $this->subscription(['status' => SubscriptionStatus::PENDING->value, 'next_charge_at' => $date]);
+
+        $this->patchJson('/storefront/me/subscription/'.$subscription->id, ['subscription_status' => 'active'], $this->auth($subscription))
+            ->assertSuccessful();
+
+        $this->assertTrue($subscription->fresh()->next_charge_at->isSameDay($date));
+        $this->assertSame(0, ActivityEvent::query()->where('kind', Timeline::KIND_PLAN_UPDATED)->count());
+    }
+
+    public function test_any_path_back_to_active_gets_it_not_only_the_personal_area(): void
+    {
+        // e.g. the admin edit form, which writes the status directly.
+        $subscription = $this->subscription(['status' => SubscriptionStatus::PAUSED->value, 'next_charge_at' => now()->subDays(3)]);
+
+        $subscription->transitionTo(SubscriptionStatus::ACTIVE);
+
+        $this->assertTrue($subscription->fresh()->next_charge_at->isTomorrow());
+    }
+
+    public function test_a_past_due_subscription_recovering_keeps_its_own_clock(): void
+    {
+        // past_due → active is debt collection (new card, manual retry), not a resume.
+        $date = now()->subDays(2)->startOfDay();
+        $subscription = $this->subscription(['status' => SubscriptionStatus::PAST_DUE->value, 'next_charge_at' => $date]);
+
+        $subscription->transitionTo(SubscriptionStatus::ACTIVE);
+
+        $this->assertTrue($subscription->fresh()->next_charge_at->isSameDay($date));
+    }
 }
