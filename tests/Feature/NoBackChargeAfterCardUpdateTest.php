@@ -168,6 +168,79 @@ class NoBackChargeAfterCardUpdateTest extends TestCase
         $this->assertFalse($subscription->fresh()->next_charge_at->isToday());
     }
 
+    public function test_a_charge_missed_days_ago_moves_to_tomorrow_not_a_month_out(): void
+    {
+        /*
+         * The support call of 2026-12-01: charge failed on the 28th, card fixed on the 1st,
+         * and the order jumped to the 28th of next month. That order is still owed — the
+         * customer gets it tomorrow, with today left to edit it.
+         */
+        $this->travelTo('2026-12-01 10:00:00');
+
+        $subscription = $this->blockedSubscription('2026-11-28 00:00:00');
+        $subscription->forceFill(['attempt_count' => 3, 'next_retry_at' => '2026-12-02 08:00:00'])->save();
+
+        $this->lift($subscription);
+
+        $fresh = $subscription->fresh();
+        $this->assertSame('2026-12-02', $fresh->next_charge_at->toDateString());
+        $this->assertSame(0, (int) $fresh->attempt_count);
+        $this->assertNull($fresh->next_retry_at);
+        $this->assertSame(PaymentState::PAYME, $fresh->payment_state);
+
+        $event = ActivityEvent::query()->where('kind', Timeline::KIND_PLAN_UPDATED)->firstOrFail();
+        $this->assertSame('2026-11-28', $event->details['charge_date_from']);
+        $this->assertSame('2026-12-02', $event->details['charge_date_to']);
+        $this->assertSame(__('activity.reason_missed_charge_rescheduled'), $event->details['reason']);
+        $this->assertArrayNotHasKey('rescheduled', $event->details);
+    }
+
+    public function test_a_two_month_plan_missed_by_five_weeks_is_still_owed(): void
+    {
+        // Less than ONE CYCLE behind is what counts — for a two-month plan that is two months.
+        $this->travelTo('2026-12-10 10:00:00');
+
+        $subscription = $this->blockedSubscription('2026-11-05 00:00:00', 2);
+
+        $this->lift($subscription);
+
+        $this->assertSame('2026-12-11', $subscription->fresh()->next_charge_at->toDateString());
+    }
+
+    public function test_a_legacy_subscription_missed_days_ago_also_moves_to_tomorrow(): void
+    {
+        // Aviad's decision (2026-12-02): imported Cardcom customers are treated the same.
+        $this->travelTo('2026-12-01 10:00:00');
+
+        $subscription = $this->blockedSubscription('2026-11-25 00:00:00');
+        $subscription->forceFill(['legacy_shopify_gid' => 'gid://shopify/Customer/1#legacy-note'])->save();
+
+        $this->lift($subscription);
+
+        $this->assertSame('2026-12-02', $subscription->fresh()->next_charge_at->toDateString());
+    }
+
+    public function test_a_recently_missed_charge_is_not_moved_to_tomorrow_when_today_was_already_paid(): void
+    {
+        $this->travelTo('2026-12-01 10:00:00');
+
+        $subscription = $this->blockedSubscription('2026-11-28 00:00:00');
+
+        $row = PaymentLedger::query()->create([
+            'subscription_id' => $subscription->id,
+            'context' => 'recurring',
+            'idempotency_key' => uniqid('k', true),
+            'amount' => 171.00,
+            'currency' => 'ILS',
+            'executed_at' => now(),
+        ]);
+        $row->forceFill(['status' => LedgerStatus::SUCCEEDED->value])->save();
+
+        $this->lift($subscription);
+
+        $this->assertSame('2026-12-28', $subscription->fresh()->next_charge_at->toDateString());
+    }
+
     public function test_a_future_date_is_left_alone(): void
     {
         $due = now()->addDays(9)->startOfDay();

@@ -57,6 +57,7 @@ return [
     'sum_payment_state' => 'מצב תשלום: :state',
     'reason_self_service' => 'הלקוח ביצע זאת מהאזור האישי',
     'reason_missed_cycles_skipped' => 'הועבר קדימה אחרי עדכון כרטיס — הלקוח לא חויב על מחזורים שהוחמצו',
+    'reason_missed_charge_rescheduled' => 'חיוב שהוחמץ נקבע למחר אחרי עדכון כרטיס — הלקוח מקבל את ההזמנה הזו ולא מדלג עליה',
     'reason_no_charge_cycle' => 'מנוי ללא חיוב עבר למחזור הבא — לא בוצע חיוב',
     'sum_fields_changed' => 'הלקוח עדכן: :fields',
     'field_subscription_status' => 'סטטוס המנוי',

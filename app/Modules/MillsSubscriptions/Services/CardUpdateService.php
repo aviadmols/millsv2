@@ -467,14 +467,21 @@ class CardUpdateService
                 continue;
             }
 
-            SystemLog::info('billing', 'missed cycles skipped after a card update', [
+            SystemLog::info('billing', $moved['rescheduled']
+                ? 'missed charge rescheduled for tomorrow after a card update'
+                : 'missed cycles skipped after a card update', [
                 'from' => $moved['charge_date_from'],
                 'to' => $moved['charge_date_to'],
-            ], ['subscription_id' => $subscription->id, 'customer_id' => $customer->id]);
+            ],['subscription_id' => $subscription->id, 'customer_id' => $customer->id]);
+
+            $reason = $moved['rescheduled']
+                ? __('activity.reason_missed_charge_rescheduled')
+                : __('activity.reason_missed_cycles_skipped');
+            unset($moved['rescheduled']);
 
             Timeline::record(
                 Timeline::KIND_PLAN_UPDATED,
-                $moved + ['reason' => __('activity.reason_missed_cycles_skipped')],
+                $moved + ['reason' => $reason],
                 $subscription->id,
                 $customer->id,
             );
@@ -499,7 +506,15 @@ class CardUpdateService
      * one — UNLESS an order has already been paid for today, in which case charging again
      * would bill the same day twice.
      *
-     * @return array{charge_date_from: string, charge_date_to: string}|null null when nothing moved
+     * A date missed by LESS than one whole cycle is different: that order is still owed, and
+     * stepping a full cycle quietly deleted it. A customer whose charge failed on the 28th and
+     * who fixed the card on the 1st had their order jump to the 28th of next month, and called
+     * support asking where it was (2026-12-01). Those move to tomorrow instead — the same
+     * grace a resumed subscription gets (billing.resume_grace_days), so the rest of today is
+     * left to edit the order before it is charged. Aviad's decision (2026-12-02): legacy
+     * Cardcom customers included.
+     *
+     * @return array{charge_date_from: string, charge_date_to: string, rescheduled: bool}|null null when nothing moved
      */
     private static function alignToNextCycle(Subscription $subscription): ?array
     {
@@ -510,6 +525,26 @@ class CardUpdateService
         }
 
         $months = max(1, (int) $subscription->frequency_months);
+        $today = now()->startOfDay();
+
+        $missedRecently = $due->copy()->startOfDay()->lt($today)
+            && $due->copy()->startOfDay()->addMonthsNoOverflow($months)->gt($today);
+
+        if ($missedRecently && ! self::alreadyPaidToday($subscription)) {
+            $tomorrow = $today->copy()->addDays(max(1, (int) config('billing.resume_grace_days', 1)));
+
+            $subscription->next_charge_at = $tomorrow;
+            // The retry clock of the failed attempt belongs to the old card.
+            $subscription->attempt_count = 0;
+            $subscription->next_retry_at = null;
+
+            return [
+                'charge_date_from' => $due->toDateString(),
+                'charge_date_to' => $tomorrow->toDateString(),
+                'rescheduled' => true,
+            ];
+        }
+
         $next = $due->copy();
 
         // Bounded: a date corrupted to the distant past must not spin here forever.
@@ -530,6 +565,7 @@ class CardUpdateService
         return [
             'charge_date_from' => $due->toDateString(),
             'charge_date_to' => $next->toDateString(),
+            'rescheduled' => false,
         ];
     }
 
