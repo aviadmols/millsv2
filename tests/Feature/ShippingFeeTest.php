@@ -187,6 +187,43 @@ class ShippingFeeTest extends TestCase
         $this->assertSame('decrement_ignoring_policy', $sent['inventory_behaviour']);
     }
 
+    public function test_a_paid_order_over_the_threshold_says_free_delivery_and_still_totals_the_charge(): void
+    {
+        // No shipping line meant no weight on the order in Shopify, which shows it there.
+        // ₪594 of food less 10% = ₪534.60 charged: free delivery must not move a single agora.
+        DiscountRule::query()->create(['name' => 'הנחת מנוי', 'percent' => 10]);
+        $subscription = $this->subscription(594.00);
+
+        $ledger = PaymentLedger::query()->create([
+            'subscription_id' => $subscription->id,
+            'context' => 'recurring',
+            'idempotency_key' => uniqid('k', true),
+            'amount' => 534.60,
+            'currency' => 'ILS',
+            'executed_at' => now(),
+        ]);
+        $ledger->forceFill(['status' => LedgerStatus::SUCCEEDED->value])->save();
+
+        $sent = [];
+        $client = Mockery::mock(ShopifyAdminClient::class);
+        $client->shouldReceive('isConnected')->andReturnTrue();
+        $client->shouldReceive('restPost')->once()->andReturnUsing(function (string $path, array $body) use (&$sent) {
+            $sent = $body['order'];
+
+            return ['order' => ['id' => 1, 'name' => '#1']];
+        });
+
+        (new OrderCreationService($client))->createPaidOrder($subscription, $ledger->fresh());
+
+        $this->assertCount(1, $sent['shipping_lines']);
+        $this->assertSame(__('subscriptions.free_shipping_title'), $sent['shipping_lines'][0]['title']);
+        $this->assertSame('0.00', $sent['shipping_lines'][0]['price']);
+        // Like the store's own free-delivery line: no VAT on nothing.
+        $this->assertArrayNotHasKey('tax_lines', $sent['shipping_lines'][0]);
+        $this->assertSame('59.40', $sent['discount_codes'][0]['amount']);
+        $this->assertSame('81.55', $sent['line_items'][0]['tax_lines'][0]['price']);   // 534.60 × 18/118
+    }
+
     public function test_the_stale_amount_warning_accounts_for_delivery(): void
     {
         // A stored total that already includes the fee must not be flagged as wrong.

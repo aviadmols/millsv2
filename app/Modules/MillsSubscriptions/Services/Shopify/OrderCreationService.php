@@ -347,13 +347,16 @@ class OrderCreationService
 
         $shipping = round((float) $preview['shipping_fee'], 2);
 
-        if ($shipping > 0) {
-            $order['shipping_lines'] = [[
-                'title' => (string) $preview['shipping_title'],
-                'price' => number_format($shipping, 2, '.', ''),
-                'code' => 'mills-subscription-delivery',
-            ]];
-        }
+        /*
+         * Always a line, free delivery included — the store's own checkout writes
+         * "משלוח חינם עד הבית" at ₪0.00. Shopify shows the parcel's weight ON the shipping
+         * line, so an order without one gives the warehouse no weight and no delivery method.
+         */
+        $order['shipping_lines'] = [[
+            'title' => $shipping > 0 ? (string) $preview['shipping_title'] : __('subscriptions.free_shipping_title'),
+            'price' => number_format($shipping, 2, '.', ''),
+            'code' => 'mills-subscription-delivery',
+        ]];
 
         $discount = round(($subtotal + $shipping) - $paid, 2);
 

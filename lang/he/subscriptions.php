@@ -225,6 +225,7 @@ return [
     'vat' => 'מע"מ',
     'shopify_refused_unknown' => 'שופיפיי סירב בלי לציין סיבה. הפרטים המלאים ביומן המערכת.',
     'shipping_title' => 'משלוח',
+    'free_shipping_title' => 'משלוח חינם עד הבית',
     'preview_heading' => 'מה ייגבה בפועל',
     'preview_subtotal' => 'סך המוצרים (מחיר החנות)',
     'preview_total' => 'לחיוב',

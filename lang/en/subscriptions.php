@@ -225,6 +225,7 @@ return [
     'vat' => 'VAT',
     'shopify_refused_unknown' => 'Shopify refused without giving a reason. Full details are in the system log.',
     'shipping_title' => 'Delivery',
+    'free_shipping_title' => 'Free home delivery',
     'preview_heading' => 'What will actually be charged',
     'preview_subtotal' => 'Products (store price)',
     'preview_total' => 'To charge',
