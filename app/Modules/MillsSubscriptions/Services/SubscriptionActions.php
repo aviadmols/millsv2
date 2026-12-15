@@ -3,8 +3,10 @@
 namespace App\Modules\MillsSubscriptions\Services;
 
 use App\Domain\Billing\IdempotencyKey;
+use App\Models\PaymentLedger;
 use App\Models\Subscription;
 use App\Models\SystemLog;
+use App\Modules\MillsSubscriptions\Enums\LedgerStatus;
 use App\Modules\MillsSubscriptions\Enums\SubscriptionStatus;
 use App\Modules\MillsSubscriptions\Services\Shopify\DraftOrderService;
 use App\Modules\MillsSubscriptions\Support\Timeline;
@@ -225,6 +227,73 @@ class SubscriptionActions
         $result = $this->charger->charge($subscription, IdempotencyKey::CONTEXT_MANUAL, $key);
 
         SystemLog::info('admin', 'manual charge finished', [
+            'status' => $result['status'],
+            'success' => $result['success'],
+        ], ['subscription_id' => $subscription->id, 'customer_id' => $subscription->customer_id]);
+
+        return $result;
+    }
+
+    /**
+     * Charge again although the subscription was charged less than 24 hours ago.
+     *
+     * The ordinary "charge now" refuses that, and must: a second charge inside a day has
+     * always been a duplicate (subscription 197). This is the deliberate exception, for a
+     * customer who needs another box the same day. Only the same-day wall is lifted — the
+     * amount checks, the lease and the key's dedupe all still apply, and the cycle moves
+     * forward again exactly as it does for any successful charge.
+     *
+     * `$afterLedgerId` is the charge the admin was shown when they confirmed. The key hangs
+     * on it, so the same confirmation sent twice (a double click, a resubmit) collapses into
+     * one charge — anchoring on "the latest charge" instead let the second submit see the
+     * first one's charge and take the money a third time.
+     *
+     * When the window has closed by the time the admin confirms, it is an ordinary charge.
+     *
+     * @return array{success: bool, status: string, ledger_id?: int, error?: string}
+     */
+    public function chargeAgain(Subscription $subscription, int $adminId, ?int $afterLedgerId = null): array
+    {
+        $recent = PaymentLedger::chargedWithinDay($subscription->id);
+
+        if ($recent === null) {
+            return $this->chargeNow($subscription, $adminId);
+        }
+
+        $previous = $afterLedgerId === null ? null : PaymentLedger::query()
+            ->where('subscription_id', $subscription->id)
+            ->where('status', LedgerStatus::SUCCEEDED->value)
+            ->find($afterLedgerId);
+
+        $previous ??= $recent;
+
+        SystemLog::warning('admin', 'extra charge requested within 24 hours of the last one', [
+            'admin_id' => $adminId,
+            'amount' => $subscription->next_charge_amount,
+            'previous_ledger_id' => $previous->id,
+            'previous_amount' => $previous->amount,
+        ], ['subscription_id' => $subscription->id, 'customer_id' => $subscription->customer_id]);
+
+        $result = $this->charger->charge(
+            $subscription,
+            IdempotencyKey::CONTEXT_MANUAL,
+            IdempotencyKey::manualExtra($subscription->id, $adminId, $previous->id),
+            extraCharge: true,
+        );
+
+        if (($result['status'] ?? '') === 'charged') {
+            Timeline::record(Timeline::KIND_NOTE, [
+                'action' => 'extra_charge_within_day',
+                'note' => __('subscriptions.extra_charge_note', [
+                    'previous' => '₪'.number_format((float) $previous->amount, 2),
+                    'at' => $previous->executed_at?->timezone('Asia/Jerusalem')->format('d/m H:i') ?? '—',
+                ]),
+                'ledger_id' => $result['ledger_id'] ?? null,
+                'previous_ledger_id' => $previous->id,
+            ], $subscription->id, $subscription->customer_id, $this->actor());
+        }
+
+        SystemLog::info('admin', 'extra charge finished', [
             'status' => $result['status'],
             'success' => $result['success'],
         ], ['subscription_id' => $subscription->id, 'customer_id' => $subscription->customer_id]);

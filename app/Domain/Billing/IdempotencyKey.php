@@ -39,6 +39,18 @@ final class IdempotencyKey
     }
 
     /**
+     * An admin's deliberate EXTRA charge within a day of the last one.
+     *
+     * Pinned to the charge it follows, not to the date: a double click repeats the same key
+     * and collapses, while a further extra charge — after this one succeeded — follows a
+     * different charge and so gets a key of its own.
+     */
+    public static function manualExtra(int $subscriptionId, int $adminId, int $afterLedgerId): string
+    {
+        return self::CONTEXT_MANUAL.":{$subscriptionId}:{$adminId}:after:{$afterLedgerId}";
+    }
+
+    /**
      * A card-update verification sale, keyed on the session — NOT on a date.
      *
      * This is the one key that must NOT collapse. Every other key here exists to make a

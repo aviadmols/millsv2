@@ -34,6 +34,25 @@ class PaymentLedger extends Model
         ];
     }
 
+    /**
+     * The subscription's last successful charge in the past 24 hours, if any.
+     *
+     * The one definition of "charged in the last day": the billing engine refuses a second
+     * charge inside that window, and the admin screen offers the deliberate extra charge
+     * only inside it — the two must not disagree about whether the window is open.
+     */
+    public static function chargedWithinDay(int $subscriptionId): ?self
+    {
+        return self::query()
+            ->where('subscription_id', $subscriptionId)
+            ->where('status', LedgerStatus::SUCCEEDED->value)
+            ->whereIn('context', IdempotencyKey::billingContexts())
+            ->where('executed_at', '>=', now()->subDay())
+            ->latest('executed_at')
+            ->latest('id')
+            ->first();
+    }
+
     /** @return BelongsTo<Subscription, $this> */
     public function subscription(): BelongsTo
     {

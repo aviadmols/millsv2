@@ -35,10 +35,19 @@ class ChargeOrchestrator
     public function __construct(private readonly PaymentGateway $gateway) {}
 
     /**
+     * `$extraCharge` lets an ADMIN's manual charge through the same-day wall — and only that
+     * wall. Every other check below still applies, and the key still dedupes repeats.
+     *
      * @return array{success: bool, status: string, ledger_id?: int, error?: string}
      */
-    public function charge(Subscription $subscription, string $context = IdempotencyKey::CONTEXT_RECURRING, ?string $idempotencyKey = null): array
-    {
+    public function charge(
+        Subscription $subscription,
+        string $context = IdempotencyKey::CONTEXT_RECURRING,
+        ?string $idempotencyKey = null,
+        bool $extraCharge = false,
+    ): array {
+        $extraCharge = $extraCharge && $context === IdempotencyKey::CONTEXT_MANUAL;
+
         if (config('billing.kill_switch')) {
             Log::warning('billing.kill_switch_active', ['subscription_id' => $subscription->id]);
 
@@ -50,7 +59,7 @@ class ChargeOrchestrator
         $this->rebuildIfStale($subscription);
 
         // Lock + preconditions + open the pending ledger row in one transaction.
-        [$ledger, $preflight] = DB::transaction(function () use ($subscription, $context, &$idempotencyKey) {
+        [$ledger, $preflight] = DB::transaction(function () use ($subscription, $context, &$idempotencyKey, $extraCharge) {
             /** @var Subscription $locked */
             $locked = Subscription::query()->lockForUpdate()->findOrFail($subscription->id);
 
@@ -150,7 +159,7 @@ class ChargeOrchestrator
             $idempotencyKey ??= IdempotencyKey::recurring($locked->id, $cycleDate);
 
             if (Ledger::hasSucceeded($idempotencyKey)) {
-                return [null, ['success' => true, 'status' => 'already_charged']];
+                return [null, ['success' => true, 'status' => 'already_charged', 'ledger_id' => Ledger::find($idempotencyKey)?->id]];
             }
 
             /*
@@ -170,15 +179,24 @@ class ChargeOrchestrator
              * cycle here is a month. A second charge inside 24 hours is a duplicate whatever
              * key it arrives under.
              */
-            $recent = PaymentLedger::query()
-                ->where('subscription_id', $locked->id)
-                ->where('status', LedgerStatus::SUCCEEDED->value)
-                ->whereIn('context', IdempotencyKey::billingContexts())
-                ->where('executed_at', '>=', now()->subDay())
-                ->latest('executed_at')
-                ->first();
+            $recent = PaymentLedger::chargedWithinDay($locked->id);
 
-            if ($recent !== null) {
+            /*
+             * …unless a person says otherwise. An admin may need a second box the same day
+             * (subscription 136, 2026-12-14: charged ₪316.80 at 12:20, the customer then
+             * wanted different food). That is a decision, not an accident, so it is allowed
+             * only from its own button, and recorded as what it is.
+             */
+            if ($recent !== null && $extraCharge) {
+                SystemLog::warning('billing', 'an admin overrode the same-day wall — charging again within 24 hours', [
+                    'key' => $idempotencyKey,
+                    'previous_key' => $recent->idempotency_key,
+                    'previous_at' => $recent->executed_at?->toIso8601String(),
+                    'previous_amount' => $recent->amount,
+                ], ['subscription_id' => $locked->id, 'customer_id' => $locked->customer_id]);
+            }
+
+            if ($recent !== null && ! $extraCharge) {
                 SystemLog::warning('billing', 'duplicate charge blocked — this subscription was already charged in the last 24 hours', [
                     'blocked_key' => $idempotencyKey,
                     'blocked_context' => $context,
@@ -187,7 +205,7 @@ class ChargeOrchestrator
                     'amount' => $recent->amount,
                 ], ['subscription_id' => $locked->id, 'customer_id' => $locked->customer_id]);
 
-                return [null, ['success' => true, 'status' => 'already_charged']];
+                return [null, ['success' => true, 'status' => 'already_charged', 'ledger_id' => $recent->id]];
             }
 
             /*

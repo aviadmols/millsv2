@@ -27,6 +27,7 @@ use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
@@ -86,6 +87,7 @@ class ViewSubscription extends ViewRecord
                 // The money, and the card it moves on.
                 $this->updateCardAction(),
                 $this->chargeNowAction(),
+                $this->chargeAgainAction(),
                 // The subscription's own rhythm.
                 $this->pauseAction(),
                 $this->resumeAction(),
@@ -473,23 +475,104 @@ class ViewSubscription extends ViewRecord
                 && $record->payment_state !== PaymentState::NO_CHARGE)
             // No amount → no charge. The button is dead rather than guessing a number.
             ->disabled(fn (Subscription $record) => empty($record->next_charge_amount))
-            ->action(function (Subscription $record) {
-                $result = $this->actions()->chargeNow($record, (int) auth()->id());
+            ->action(fn (Subscription $record) => $this->reportCharge(
+                $this->actions()->chargeNow($record, (int) auth()->id()),
+                $record,
+            ));
+    }
 
-                if (! ($result['success'] ?? false)) {
-                    Notification::make()
-                        ->title(__('subscriptions.charge_failed'))
-                        ->body($this->chargeError($result))
-                        ->danger()
-                        ->persistent()
-                        ->send();
+    /**
+     * Charge again within 24 hours of the last charge — the one way past the same-day wall.
+     *
+     * Its own button, not a checkbox on "charge now": the wall stops real duplicates
+     * (subscription 197), so stepping over it should take a separate, explicit choice, made
+     * with the earlier charge in front of the admin. Shown only while that window is open;
+     * outside it "charge now" does the job.
+     */
+    private function chargeAgainAction(): Action
+    {
+        return Action::make('chargeAgain')
+            ->label(__('subscriptions.action_charge_again'))
+            ->icon(Heroicon::OutlinedBolt)
+            ->color('danger')
+            ->requiresConfirmation()
+            ->modalHeading(__('subscriptions.action_charge_again'))
+            ->modalDescription(function (Subscription $record) {
+                $previous = PaymentLedger::chargedWithinDay($record->id);
+                $next = ($record->next_charge_at ?? now())->copy()->addMonthsNoOverflow(max(1, (int) $record->frequency_months));
 
-                    return;
-                }
+                return __('subscriptions.action_charge_again_confirm', [
+                    'previous' => '₪'.number_format((float) $previous?->amount, 2),
+                    'at' => $previous?->executed_at?->timezone('Asia/Jerusalem')->format('d/m/Y H:i') ?? '—',
+                    'amount' => '₪'.number_format((float) $record->next_charge_amount, 2),
+                    'next' => $next->format('d/m/Y'),
+                ]);
+            })
+            ->modalSubmitActionLabel(__('subscriptions.action_charge_again_submit'))
+            // The charge shown above, fixed when the dialog opened: sending this same
+            // confirmation twice must charge once.
+            ->schema([
+                Hidden::make('after_ledger_id')
+                    ->default(fn (Subscription $record) => PaymentLedger::chargedWithinDay($record->id)?->id),
+            ])
+            ->visible(fn (Subscription $record) => $record->status === SubscriptionStatus::ACTIVE
+                && $record->payment_state !== PaymentState::NO_CHARGE
+                && PaymentLedger::chargedWithinDay($record->id) !== null)
+            ->disabled(fn (Subscription $record) => empty($record->next_charge_amount))
+            ->action(fn (Subscription $record, array $data) => $this->reportCharge(
+                $this->actions()->chargeAgain(
+                    $record,
+                    (int) auth()->id(),
+                    isset($data['after_ledger_id']) ? (int) $data['after_ledger_id'] : null,
+                ),
+                $record,
+            ));
+    }
 
-                Notification::make()->title(__('subscriptions.charged_ok'))->success()->send();
-                $this->redirect(static::getResource()::getUrl('view', ['record' => $record]));
-            });
+    /**
+     * Say what a charge attempt actually did.
+     *
+     * "Charged" only when money moved. A charge refused because one already went through
+     * came back as a success and was toasted "Charged, and the order was created" — four
+     * times on subscription 136 on 2026-12-14, by three admins, none of whom charged anyone.
+     *
+     * @param  array<string, mixed>  $result
+     */
+    private function reportCharge(array $result, Subscription $record): void
+    {
+        $status = (string) ($result['status'] ?? 'failed');
+
+        if ($status === 'already_charged') {
+            $previous = PaymentLedger::query()->find($result['ledger_id'] ?? null);
+
+            Notification::make()
+                ->title(__('subscriptions.charge_not_done'))
+                ->body($previous !== null
+                    ? __('subscriptions.charge_blocked_recent', [
+                        'amount' => '₪'.number_format((float) $previous->amount, 2),
+                        'at' => $previous->executed_at?->timezone('Asia/Jerusalem')->format('d/m/Y H:i') ?? '—',
+                    ])
+                    : __('subscriptions.charge_status_already_charged'))
+                ->warning()
+                ->persistent()
+                ->send();
+
+            return;
+        }
+
+        if (! ($result['success'] ?? false) || $status !== 'charged') {
+            Notification::make()
+                ->title(__('subscriptions.charge_failed'))
+                ->body($this->chargeError($result))
+                ->danger()
+                ->persistent()
+                ->send();
+
+            return;
+        }
+
+        Notification::make()->title(__('subscriptions.charged_ok'))->success()->send();
+        $this->redirect(static::getResource()::getUrl('view', ['record' => $record]));
     }
 
     /**
