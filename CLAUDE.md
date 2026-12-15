@@ -58,6 +58,9 @@ disagree, the documents win.
     creating a Shopify order through any other path is a contract violation. Recurring paid
     orders use `orderCreate` + inline `{kind:'sale', gateway:'manual', source:'external'}`
     transaction (money already moved via PayMe) — never a second real charge.
+    With `SHOPIFY_ORDER_VIA_DRAFT=true` they are placed by `PaidDraftOrderPlacer` instead (draft →
+    complete, so the merchant can edit them), falling back to `orderCreate` whenever the draft's
+    total or VAT is not exactly the charge's.
 12. **Mail reads admin-managed `mail_settings`** (per-template subject/body + encrypted SMTP
     override, editable in the panel with test-send) — never hardcoded mailer creds. 019 SMS
     goes through the `SmsSender` contract; its secrets live in env, referenced by config only.

@@ -167,7 +167,9 @@ ledger row disappear with no other code change.
      `transactions:[{kind:'sale', status:'success', gateway:'manual', source:'external'}]`
      (money already moved via PayMe) and **attribution via `ShopifyOrderAttribution`**
      (`source_name='mills-subscriptions'` ⇒ order shows under the app's Channel). This
-     replaces v1's draft→complete billing path.
+     replaces v1's draft→complete billing path. Optional route (`SHOPIFY_ORDER_VIA_DRAFT`, off by
+     default): a fresh draft is created from the same payload, verified against the charge (total
+     and VAT) and completed, so the order is editable in Shopify; any mismatch uses `orderCreate`.
   2. Advance `next_charge_at += frequency_months`; clear dog add-ons.
   3. **Create the NEXT cycle's draft order** — kept solely as the "upcoming order" preview
      (`/me` exposes `draft_order_id`; frozen contract).

@@ -19,7 +19,10 @@ use Throwable;
  * Money moved through PayMe before we get here, so the order is recorded as paid with an
  * inline transaction (kind: sale, status: success, gateway: manual, source: external) —
  * Shopify is not asked to collect anything, only to record what happened. This is why it
- * is not a draft-completion: the draft is a preview, the charge is the truth.
+ * never completes the PREVIEW draft: that is a forecast, the charge is the truth.
+ *
+ * With `shopify.order_via_draft` on, the same payload is first placed as a fresh draft and
+ * completed (PaidDraftOrderPlacer), because only such an order can be edited in Shopify.
  *
  * Every order goes through ShopifyOrderAttribution so it lands under the app's Sales
  * Channel (CLAUDE.md law #11) — a plain source_name does not populate Shopify's native
@@ -107,7 +110,18 @@ class OrderCreationService
             // The ONLY path that stamps channel attribution — never bypass it.
             $order = ShopifyOrderAttribution::apply($order, $subscription->id);
 
-            $response = $this->client->restPost('orders.json', ['order' => $order]);
+            // A draft that became an order is one the merchant can edit; an order posted
+            // directly is not. Null means the draft route is off or did not fit this charge.
+            $drafts = new PaidDraftOrderPlacer($this->client);
+            $placed = $drafts->recover($ledger);
+
+            if ($placed === null && config('shopify.order_via_draft')) {
+                $placed = $drafts->place($order, $ledger);
+            }
+
+            $response = $placed !== null
+                ? ['order' => $placed]
+                : $this->client->restPost('orders.json', ['order' => $order]);
 
             $orderId = ShopifyId::numeric((string) ($response['order']['id'] ?? ''));
 
@@ -135,6 +149,7 @@ class OrderCreationService
                 'order_name' => $response['order']['name'] ?? null,
                 'amount' => (string) $ledger->amount,
                 'ledger_id' => $ledger->id,
+                'via' => $placed !== null ? 'draft' : 'direct',
             ], ['subscription_id' => $subscription->id, 'customer_id' => $subscription->customer_id]);
 
             return $orderId;

@@ -47,6 +47,11 @@ return [
     'order_tx_gateway' => 'manual',
     'order_tx_source' => 'external',
 
+    // Place paid orders by completing a draft, so the merchant can edit them in Shopify.
+    // Needs Shopify to collect Israeli VAT (Settings > Taxes): a draft cannot be given tax
+    // lines, and one without VAT falls back to the direct route.
+    'order_via_draft' => filter_var(env('SHOPIFY_ORDER_VIA_DRAFT', false), FILTER_VALIDATE_BOOL),
+
     // The single subscription product whose variants are the recurring flavors.
     'subscription_product_id' => env('SHOPIFY_SUBSCRIPTION_PRODUCT_ID', '8499033800792'),
 
