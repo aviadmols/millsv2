@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Storefront;
 use App\Models\SystemLog;
 use App\Modules\MillsSubscriptions\Enums\SubscriptionStatus;
 use App\Modules\MillsSubscriptions\Exceptions\IllegalTransitionException;
+use App\Modules\MillsSubscriptions\Support\MistakenSignup;
 use App\Modules\MillsSubscriptions\Support\StorefrontPresenter;
 use App\Modules\MillsSubscriptions\Support\Timeline;
 use Illuminate\Http\JsonResponse;
@@ -46,6 +47,27 @@ class StorefrontSubscriptionController extends AbstractStorefrontController
             return $this->fail(
                 'subscription_cancelled',
                 'המנוי הזה בוטל ואי אפשר להפעיל אותו מחדש. אפשר לפתוח מנוי חדש דרך השאלון.',
+                409,
+            );
+        }
+
+        /*
+         * A subscription that came from a one-time purchase is not the customer's to switch
+         * on. It exists only because of our mistake, and "הפעל מנוי" on it took the money of
+         * a customer who never asked to subscribe. Support can still activate it from the
+         * admin if the customer really wants one.
+         */
+        if (array_key_exists('subscription_status', $data)
+            && SubscriptionStatus::fromLegacy($data['subscription_status']) === SubscriptionStatus::ACTIVE
+            && $subscription->status !== SubscriptionStatus::ACTIVE
+            && MistakenSignup::is($subscription)) {
+            SystemLog::warning('storefront', 'customer tried to activate a subscription created by mistake from a one-time purchase', [
+                'original_order_id' => $subscription->original_order_id,
+            ], ['subscription_id' => $subscription->id, 'customer_id' => $customer->id]);
+
+            return $this->fail(
+                'not_a_subscription_purchase',
+                'הרכישה שלך הייתה חד־פעמית, ולכן אין כאן מנוי להפעלה. רוצה להצטרף למנוי? צרו איתנו קשר ונשמח לעזור.',
                 409,
             );
         }

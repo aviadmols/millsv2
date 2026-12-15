@@ -6,10 +6,10 @@ use App\Models\Customer;
 use App\Models\Dog;
 use App\Models\ProductVariant;
 use App\Models\Subscription;
+use App\Models\SystemLog;
 use App\Modules\MillsSubscriptions\Enums\PaymentState;
 use App\Modules\MillsSubscriptions\Enums\SubscriptionStatus;
 use App\Modules\MillsSubscriptions\Services\Shopify\DraftOrderService;
-use App\Models\SystemLog;
 use App\Support\ShopifyId;
 use Throwable;
 
@@ -118,6 +118,9 @@ final class StorefrontPresenter
             'order_note' => $subscription->order_note,
             // What the next charge really is — discount and delivery included.
             'upcoming_charge' => self::upcomingCharge($subscription),
+            // False for a subscription created by mistake from a one-time purchase: the page
+            // hides "הפעל מנוי", and the server refuses it (MistakenSignup).
+            'customer_can_activate' => ! MistakenSignup::is($subscription),
         ];
     }
 
