@@ -6,6 +6,7 @@ use App\Filament\Pages\Dashboard;
 use App\Filament\Widgets\MillsStats;
 use App\Http\Middleware\ShopifyEmbedded;
 use App\Http\Middleware\ShopifyEmbeddedAuthenticate;
+use App\Modules\MillsSubscriptions\Support\FarChargeDates;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
@@ -76,6 +77,12 @@ class AdminPanelProvider extends PanelProvider
                     );
                 },
             )
+            // A far next-charge date follows the admin to every page until someone decides.
+            ->renderHook('panels::content.start', function (): string {
+                $count = auth()->check() ? FarChargeDates::pending()->count() : 0;
+
+                return $count > 0 ? view('filament.far-charge-date-banner', ['count' => $count])->render() : '';
+            })
             ->discoverResources(in: app_path('Filament/Resources'), for: 'App\Filament\Resources')
             ->discoverPages(in: app_path('Filament/Pages'), for: 'App\Filament\Pages')
             ->pages([

@@ -39,6 +39,8 @@ class Subscription extends Model
             'line_items_overridden_at' => 'datetime',
             'recurring_addons' => 'array',
             'next_retry_at' => 'datetime',
+            'far_charge_approved_date' => 'date',
+            'far_charge_approved_at' => 'datetime',
             'meta' => 'array',
         ];
     }

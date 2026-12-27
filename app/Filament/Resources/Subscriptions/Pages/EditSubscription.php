@@ -6,7 +6,10 @@ use App\Filament\Resources\Subscriptions\SubscriptionResource;
 use App\Models\Subscription;
 use App\Modules\MillsSubscriptions\Enums\SubscriptionStatus;
 use App\Modules\MillsSubscriptions\Services\SubscriptionActions;
+use App\Modules\MillsSubscriptions\Support\FarChargeDates;
+use App\Modules\MillsSubscriptions\Support\Timeline;
 use Filament\Actions\DeleteAction;
+use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Validation\ValidationException;
@@ -70,6 +73,17 @@ class EditSubscription extends EditRecord
             $this->loadedDoubleFood = $this->doubleFoodToApply;
             $this->doubleFoodToApply = null;
         }
+
+        $far = FarChargeDates::find((int) $this->record->getKey());
+
+        if ($far !== null) {
+            Notification::make()
+                ->title(__('dashboard.far_dates_saved_title', ['date' => $far->next_charge_at->format('d/m/Y')]))
+                ->body(__('dashboard.far_dates_saved_body'))
+                ->warning()
+                ->persistent()
+                ->send();
+        }
     }
 
     /** @param  Subscription  $record */
@@ -111,7 +125,19 @@ class EditSubscription extends EditRecord
             }
         }
 
+        $dateBefore = $record->next_charge_at?->toDateString();
+
         $record->update($data);
+
+        // The form used to move this date without a trace, so nobody could say who had.
+        $dateAfter = $record->next_charge_at?->toDateString();
+
+        if ($dateBefore !== $dateAfter) {
+            Timeline::record(Timeline::KIND_PLAN_UPDATED, [
+                'charge_date_from' => $dateBefore,
+                'charge_date_to' => $dateAfter,
+            ], $record->id, $record->customer_id, Timeline::admin((int) auth()->id()));
+        }
 
         if ($to !== null) {
             $record->transitionTo($to, ['source' => 'admin_edit']);
